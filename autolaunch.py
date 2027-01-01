@@ -18,7 +18,7 @@ API_KEY = os.environ["OCI_API_KEY"].strip()
 REGION = "ap-hyderabad-1"
 COMPARTMENT = TENANCY  # root compartment
 AD = "Npix:AP-HYDERABAD-1-AD-1"
-SUBNET_ID = "ocid1.subnet.oc1.ap-hyderabad-1.aaaaaaaaha2ij7ehzak7fzjutbhvs6jjnaznsj3xodup5kyzzulz2i6da"
+SUBNET_ID = "ocid1.subnet.oc1.ap-hyderabad-1.aaaaaaaaha2ij7ehzak7ck7fzjutbhvs6jjnaznsj3xodup5kyzzulz2i6da"
 IMAGE_ID = "ocid1.image.oc1.ap-hyderabad-1.aaaaaaaahanfxvzochplaqwhktvpmxglwbpifqxqyrjtdyipgtcg47gacpva"
 NAME = "main-server"
 OCPUS = 1
@@ -63,10 +63,12 @@ def main():
         )
         return
 
+    identity = oci.identity.IdentityClient(config)
+    vcn = oci.core.VirtualNetworkClient(config)
     for label, call in (
-        ("ADs", lambda: [ad.name for ad in client.list_availability_domains(COMPARTMENT).data]),
+        ("ADs", lambda: [ad.name for ad in identity.list_availability_domains(COMPARTMENT).data]),
         ("image", lambda: client.get_image(IMAGE_ID).data.display_name),
-        ("subnet", lambda: client.get_subnet(SUBNET_ID).data.display_name),
+        ("subnet", lambda: vcn.get_subnet(SUBNET_ID).data.display_name),
     ):
         try:
             print(f"CHECK {label}: {call()}", flush=True)

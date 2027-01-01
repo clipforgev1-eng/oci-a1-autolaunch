@@ -25,8 +25,8 @@ AD = "Npix:AP-HYDERABAD-1-AD-1"
 SUBNET_ID = "ocid1.subnet.oc1.ap-hyderabad-1.aaaaaaaaha2ij7ehzak7ck7fzjutbhvs6jjnaznsj3xodup5kyzzulz2i6da"
 IMAGE_ID = "ocid1.image.oc1.ap-hyderabad-1.aaaaaaaahanfxvzochplaqwhktvpmxglwbpifqxqyrjtdyipgtcg47gacpva"
 NAME = "main-server"
-OCPUS = 1
-MEMORY_GB = 6
+OCPUS = 2
+MEMORY_GB = 12
 BOOT_VOLUME_GB = 50
 
 LOOP_MINUTES = int(os.environ.get("LOOP_MINUTES", "45"))

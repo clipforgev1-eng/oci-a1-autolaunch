@@ -2,7 +2,11 @@
 
 Claims Oracle Cloud Always Free `VM.Standard.A1.Flex` capacity for `main-server` at **1 OCPU / 6 GB** in `ap-hyderabad-1` (AD-1), without upgrading to Pay As You Go.
 
-Runs every 15 minutes on GitHub Actions. Once `main-server` exists, it does nothing further — resizing or adding more capacity is done manually.
+## How it runs
+- GitHub Actions schedule: hourly (`0 * * * *`).
+- Each run retries every ~90 seconds for ~45 minutes (~30 launch attempts per run).
+- Monthly GitHub minutes stay around 1,080–1,400, inside the free 2,000 minutes for a private repo.
+- Once `main-server` exists, runs exit immediately with `ALREADY EXISTS`.
 
 ## Secrets (private repo)
 - `OCI_TENANCY`, `OCI_USER`, `OCI_FINGERPRINT`, `OCI_API_KEY` (PEM contents)

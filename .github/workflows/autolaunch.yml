@@ -2,8 +2,8 @@ name: OCI A1 Always Free autolaunch
 
 on:
   schedule:
-    # Every 15 minutes; stays within GitHub free-tier minutes for a private repo.
-    - cron: '*/15 * * * *'
+    # Hourly; each run retries internally for ~45 minutes.
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +13,7 @@ concurrency:
 jobs:
   autolaunch:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 

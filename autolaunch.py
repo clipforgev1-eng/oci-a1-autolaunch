@@ -1,11 +1,15 @@
 """Claim Oracle Always Free A1 capacity for main-server at 1 OCPU / 6 GB.
 
-Runs every 15 minutes on GitHub Actions until capacity appears.
-No automatic resize - further changes are made manually after the VM is running.
+Runs from GitHub Actions once an hour and retries internally for ~45 minutes
+(every 90 seconds) until capacity appears. That keeps GitHub Actions usage
+inside the free 2,000 minutes/month for a private repo while making far more
+launch attempts than a short 15-minute cron would.
 """
 
 import os
+import random
 import sys
+import time
 
 import oci
 from oci.exceptions import ServiceError
@@ -24,6 +28,9 @@ NAME = "main-server"
 OCPUS = 1
 MEMORY_GB = 6
 BOOT_VOLUME_GB = 50
+
+LOOP_MINUTES = int(os.environ.get("LOOP_MINUTES", "45"))
+ATTEMPT_INTERVAL = int(os.environ.get("ATTEMPT_INTERVAL", "90"))
 
 with open("main-server.key.pub", encoding="utf-8") as fh:
     SSH_PUBLIC_KEY = fh.read().strip()
@@ -51,31 +58,22 @@ def find_instance():
     return None
 
 
-def main():
+def describe(inst):
+    sc = getattr(inst, "shape_config", None)
+    return (
+        f"{inst.display_name} state={inst.lifecycle_state} "
+        f"ocpus={getattr(sc, 'ocpus', '?')} memory_gb={getattr(sc, 'memory_in_gbs', '?')} "
+        f"public_ip={getattr(getattr(inst, 'public_ip', None), 'ip_address', '?')}"
+    )
+
+
+def attempt_launch():
+    """Return True when the instance was launched or already exists."""
     inst = find_instance()
     if inst is not None:
-        sc = getattr(inst, "shape_config", None)
-        print(
-            f"ALREADY EXISTS: {inst.display_name} state={inst.lifecycle_state} "
-            f"ocpus={getattr(sc, 'ocpus', '?')} memory_gb={getattr(sc, 'memory_in_gbs', '?')} "
-            f"public_ip={getattr(getattr(inst, 'public_ip', None), 'ip_address', '?')}",
-            flush=True,
-        )
-        return
+        print(f"ALREADY EXISTS: {describe(inst)}", flush=True)
+        return True
 
-    identity = oci.identity.IdentityClient(config)
-    vcn = oci.core.VirtualNetworkClient(config)
-    for label, call in (
-        ("ADs", lambda: [ad.name for ad in identity.list_availability_domains(COMPARTMENT).data]),
-        ("image", lambda: client.get_image(IMAGE_ID).data.display_name),
-        ("subnet", lambda: vcn.get_subnet(SUBNET_ID).data.display_name),
-    ):
-        try:
-            print(f"CHECK {label}: {call()}", flush=True)
-        except ServiceError as exc:
-            print(f"CHECK {label} FAILED: {exc.status} {exc.code} {exc.message}", flush=True)
-
-    print(f"Attempting launch: {NAME} at {OCPUS} OCPU / {MEMORY_GB} GB", flush=True)
     details = oci.core.models.LaunchInstanceDetails(
         compartment_id=COMPARTMENT,
         availability_domain=AD,
@@ -102,11 +100,26 @@ def main():
             f"at {OCPUS} OCPU / {MEMORY_GB} GB",
             flush=True,
         )
+        return True
     except ServiceError as exc:
         if capacity_error(exc):
-            print(f"No A1 capacity yet ({exc.message}); will retry on next schedule", flush=True)
-            return
+            print(f"No A1 capacity yet ({exc.message})", flush=True)
+            return False
         raise
+
+
+def main():
+    deadline = time.time() + LOOP_MINUTES * 60
+    attempt = 0
+    while time.time() < deadline:
+        attempt += 1
+        print(f"--- attempt {attempt} ({time.strftime('%H:%M:%S', time.gmtime())} UTC) ---", flush=True)
+        if attempt_launch():
+            return
+        if time.time() >= deadline:
+            break
+        time.sleep(ATTEMPT_INTERVAL + random.randint(0, 20))
+    print(f"No capacity found in {attempt} attempts; next hourly run will continue", flush=True)
 
 
 if __name__ == "__main__":

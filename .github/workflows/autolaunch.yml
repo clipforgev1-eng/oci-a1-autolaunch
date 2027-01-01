@@ -2,8 +2,8 @@ name: OCI A1 Always Free autolaunch
 
 on:
   schedule:
-    # Hourly; each run retries internally for ~45 minutes.
-    - cron: '0 * * * *'
+    # Every 15 minutes; public repo = unlimited free minutes.
+    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 concurrency:

@@ -63,6 +63,16 @@ def main():
         )
         return
 
+    for label, call in (
+        ("ADs", lambda: [ad.name for ad in client.list_availability_domains(COMPARTMENT).data]),
+        ("image", lambda: client.get_image(IMAGE_ID).data.display_name),
+        ("subnet", lambda: client.get_subnet(SUBNET_ID).data.display_name),
+    ):
+        try:
+            print(f"CHECK {label}: {call()}", flush=True)
+        except ServiceError as exc:
+            print(f"CHECK {label} FAILED: {exc.status} {exc.code} {exc.message}", flush=True)
+
     print(f"Attempting launch: {NAME} at {OCPUS} OCPU / {MEMORY_GB} GB", flush=True)
     details = oci.core.models.LaunchInstanceDetails(
         compartment_id=COMPARTMENT,

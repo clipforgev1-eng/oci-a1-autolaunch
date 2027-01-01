@@ -63,6 +63,11 @@ def find_image():
             print(f"list_images({label}) failed: {exc.status} {exc.message}", flush=True)
             continue
         print(f"list_images({label}): {len(resp.data)} images", flush=True)
+        for img in resp.data[:25]:
+            print(
+                f"  image: {img.display_name} | arch={getattr(img, 'cpu_architecture', None)} | id={img.id}",
+                flush=True,
+            )
         matches = [
             img for img in resp.data
             if "Ubuntu 24.04" in (img.display_name or "")

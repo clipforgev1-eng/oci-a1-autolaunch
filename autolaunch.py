@@ -30,7 +30,9 @@ MEMORY_GB = 6
 BOOT_VOLUME_GB = 50
 
 LOOP_MINUTES = int(os.environ.get("LOOP_MINUTES", "45"))
-ATTEMPT_INTERVAL = int(os.environ.get("ATTEMPT_INTERVAL", "90"))
+ATTEMPT_INTERVAL = int(os.environ.get("ATTEMPT_INTERVAL", "120"))
+THROTTLE_BACKOFF = int(os.environ.get("THROTTLE_BACKOFF", "300"))
+MAX_CONSECUTIVE_THROTTLES = 2
 
 with open("main-server.key.pub", encoding="utf-8") as fh:
     SSH_PUBLIC_KEY = fh.read().strip()
@@ -43,6 +45,10 @@ config = {
     "key_content": API_KEY,
 }
 client = oci.core.ComputeClient(config)
+
+
+def is_throttled(exc):
+    return getattr(exc, "status", None) == 429 or getattr(exc, "code", "") == "TooManyRequests"
 
 
 def capacity_error(exc):
@@ -105,17 +111,34 @@ def attempt_launch():
         if capacity_error(exc):
             print(f"No A1 capacity yet ({exc.message})", flush=True)
             return False
+        if is_throttled(exc):
+            raise
         raise
 
 
 def main():
     deadline = time.time() + LOOP_MINUTES * 60
     attempt = 0
+    consecutive_throttles = 0
     while time.time() < deadline:
         attempt += 1
         print(f"--- attempt {attempt} ({time.strftime('%H:%M:%S', time.gmtime())} UTC) ---", flush=True)
-        if attempt_launch():
-            return
+        try:
+            if attempt_launch():
+                return
+        except ServiceError as exc:
+            if is_throttled(exc):
+                consecutive_throttles += 1
+                if consecutive_throttles >= MAX_CONSECUTIVE_THROTTLES:
+                    print(f"Hit throttle limit {consecutive_throttles}x; backing off {THROTTLE_BACKOFF}s", flush=True)
+                    time.sleep(THROTTLE_BACKOFF)
+                    consecutive_throttles = 0
+                else:
+                    print(f"Throttled (429); short backoff", flush=True)
+                    time.sleep(ATTEMPT_INTERVAL + random.randint(0, 30))
+                continue
+            raise
+        consecutive_throttles = 0
         if time.time() >= deadline:
             break
         time.sleep(ATTEMPT_INTERVAL + random.randint(0, 20))

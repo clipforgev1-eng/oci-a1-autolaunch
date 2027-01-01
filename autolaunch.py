@@ -19,6 +19,7 @@ REGION = "ap-hyderabad-1"
 COMPARTMENT = TENANCY  # root compartment
 AD = "Npix:AP-HYDERABAD-1-AD-1"
 SUBNET_ID = "ocid1.subnet.oc1.ap-hyderabad-1.aaaaaaaaha2ij7ehzak7fzjutbhvs6jjnaznsj3xodup5kyzzulz2i6da"
+IMAGE_ID = "ocid1.image.oc1.ap-hyderabad-1.aaaaaaaahanfxvzochplaqwhktvpmxglwbpifqxqyrjtdyipgtcg47gacpva"
 NAME = "main-server"
 OCPUS = 1
 MEMORY_GB = 6
@@ -50,55 +51,19 @@ def find_instance():
     return None
 
 
-def find_image():
-    """Find Canonical Ubuntu 24.04 ARM64 platform image for A1."""
-    for label, kwargs in (
-        ("shape+os", {"shape": "VM.Standard.A1.Flex", "operating_system": "Canonical Ubuntu"}),
-        ("os-only", {"operating_system": "Canonical Ubuntu"}),
-        ("all", {}),
-    ):
-        try:
-            resp = client.list_images(COMPARTMENT, limit=100, **kwargs)
-        except ServiceError as exc:
-            print(f"list_images({label}) failed: {exc.status} {exc.message}", flush=True)
-            continue
-        print(f"list_images({label}): {len(resp.data)} images", flush=True)
-        for img in resp.data[:25]:
-            print(
-                f"  image: {img.display_name} | arch={getattr(img, 'cpu_architecture', None)} | id={img.id}",
-                flush=True,
-            )
-        matches = [
-            img for img in resp.data
-            if "Ubuntu 24.04" in (img.display_name or "")
-            and getattr(img, "cpu_architecture", None) in ("ARM64", None)
-        ]
-        for img in matches[:10]:
-            print(
-                f"  candidate: {img.display_name} | arch={getattr(img, 'cpu_architecture', None)} | id={img.id}",
-                flush=True,
-            )
-        if matches:
-            matches.sort(key=lambda i: i.time_created or 0, reverse=True)
-            return matches[0].id
-    raise RuntimeError("Canonical Ubuntu 24.04 ARM64 image not found")
-
-
 def main():
     inst = find_instance()
     if inst is not None:
+        sc = getattr(inst, "shape_config", None)
         print(
             f"ALREADY EXISTS: {inst.display_name} state={inst.lifecycle_state} "
-            f"ocpus={getattr(getattr(inst, 'shape_config', None), 'ocpus', '?')} "
+            f"ocpus={getattr(sc, 'ocpus', '?')} memory_gb={getattr(sc, 'memory_in_gbs', '?')} "
             f"public_ip={getattr(getattr(inst, 'public_ip', None), 'ip_address', '?')}",
             flush=True,
         )
         return
 
-    image_id = find_image()
-    print(f"Using image {image_id}", flush=True)
     print(f"Attempting launch: {NAME} at {OCPUS} OCPU / {MEMORY_GB} GB", flush=True)
-
     details = oci.core.models.LaunchInstanceDetails(
         compartment_id=COMPARTMENT,
         availability_domain=AD,
@@ -109,7 +74,7 @@ def main():
             memory_in_gbs=MEMORY_GB,
         ),
         source_details=oci.core.models.InstanceSourceViaImageDetails(
-            image_id=image_id,
+            image_id=IMAGE_ID,
             boot_volume_size_in_gbs=BOOT_VOLUME_GB,
         ),
         create_vnic_details=oci.core.models.CreateVnicDetails(

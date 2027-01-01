@@ -24,7 +24,7 @@ jobs:
       - name: Install OCI SDK
         run: pip install --quiet oci
 
-      - name: Claim A1 capacity / resize main-server
+      - name: Claim A1 capacity for main-server (1 OCPU / 6 GB)
         env:
           OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
           OCI_USER: ${{ secrets.OCI_USER }}

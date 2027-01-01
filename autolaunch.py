@@ -1,13 +1,11 @@
-"""Claim Oracle Always Free A1 capacity, then scale main-server to 2 OCPU / 12 GB.
+"""Claim Oracle Always Free A1 capacity for main-server at 1 OCPU / 6 GB.
 
-Phase 1: launch VM.Standard.A1.Flex at 1 OCPU / 6 GB (easier to find capacity).
-Phase 2: stop, resize in place to 2 OCPU / 12 GB, start.
-No Pay As You Go upgrade required; all resources stay in the Always Free home region.
+Runs every 15 minutes on GitHub Actions until capacity appears.
+No automatic resize - further changes are made manually after the VM is running.
 """
 
 import os
 import sys
-import time
 
 import oci
 from oci.exceptions import ServiceError
@@ -22,10 +20,9 @@ COMPARTMENT = TENANCY  # root compartment
 AD = "Npix:AP-HYDERABAD-1-AD-1"
 SUBNET_ID = "ocid1.subnet.oc1.ap-hyderabad-1.aaaaaaaaha2ij7ehzak7fzjutbhvs6jjnaznsj3xodup5kyzzulz2i6da"
 NAME = "main-server"
+OCPUS = 1
+MEMORY_GB = 6
 BOOT_VOLUME_GB = 50
-
-START_OCPUS, START_MEM_GB = 1, 6
-TARGET_OCPUS, TARGET_MEM_GB = 2, 12
 
 with open("main-server.key.pub", encoding="utf-8") as fh:
     SSH_PUBLIC_KEY = fh.read().strip()
@@ -54,134 +51,85 @@ def find_instance():
 
 
 def find_image():
-    """Pick the latest Canonical Ubuntu 24.04 ARM64 platform image for A1."""
-    resp = client.list_images(
-        COMPARTMENT,
-        operating_system="Canonical Ubuntu",
-        shape="VM.Standard.A1.Flex",
-        limit=100,
-    )
-    candidates = [
-        img
-        for img in resp.data
-        if img.display_name == "Canonical Ubuntu 24.04"
-        and (getattr(img, "cpu_architecture", None) in ("ARM64", None))
-    ]
-    if not candidates:
-        raise RuntimeError("Canonical Ubuntu 24.04 ARM64 image not found")
-    candidates.sort(key=lambda i: i.time_created or 0, reverse=True)
-    return candidates[0]
-
-
-def wait_for_state(instance_id, wanted, timeout=360):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        state = client.get_instance(instance_id).data.lifecycle_state
-        if state == wanted:
-            return True
-        if state in ("TERMINATED", "DELETED"):
-            return False
-        time.sleep(10)
-    return False
-
-
-def shape_config(inst):
-    return getattr(inst, "shape_config", None)
-
-
-def set_shape(instance_id, ocpus, memory_gb):
-    client.update_instance(
-        instance_id,
-        oci.core.models.UpdateInstanceDetails(
-            shape="VM.Standard.A1.Flex",
-            shape_config=oci.core.models.UpdateInstanceShapeConfigDetails(
-                ocpus=ocpus,
-                memory_in_gbs=memory_gb,
-            ),
-        ),
-    )
+    """Find Canonical Ubuntu 24.04 ARM64 platform image for A1."""
+    for label, kwargs in (
+        ("shape+os", {"shape": "VM.Standard.A1.Flex", "operating_system": "Canonical Ubuntu"}),
+        ("os-only", {"operating_system": "Canonical Ubuntu"}),
+        ("all", {}),
+    ):
+        try:
+            resp = client.list_images(COMPARTMENT, limit=100, **kwargs)
+        except ServiceError as exc:
+            print(f"list_images({label}) failed: {exc.status} {exc.message}", flush=True)
+            continue
+        print(f"list_images({label}): {len(resp.data)} images", flush=True)
+        matches = [
+            img for img in resp.data
+            if "Ubuntu 24.04" in (img.display_name or "")
+            and getattr(img, "cpu_architecture", None) in ("ARM64", None)
+        ]
+        for img in matches[:10]:
+            print(
+                f"  candidate: {img.display_name} | arch={getattr(img, 'cpu_architecture', None)} | id={img.id}",
+                flush=True,
+            )
+        if matches:
+            matches.sort(key=lambda i: i.time_created or 0, reverse=True)
+            return matches[0].id
+    raise RuntimeError("Canonical Ubuntu 24.04 ARM64 image not found")
 
 
 def main():
-    image = find_image()
-    print(f"Image: {image.display_name} ({image.id})", flush=True)
     inst = find_instance()
-
-    if inst is None:
-        print(f"No {NAME} found; attempting launch at {START_OCPUS} OCPU / {START_MEM_GB} GB", flush=True)
-        details = oci.core.models.LaunchInstanceDetails(
-            compartment_id=COMPARTMENT,
-            availability_domain=AD,
-            display_name=NAME,
-            shape="VM.Standard.A1.Flex",
-            shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
-                ocpus=START_OCPUS,
-                memory_in_gbs=START_MEM_GB,
-            ),
-            source_details=oci.core.models.InstanceSourceViaImageDetails(
-                image_id=image.id,
-                boot_volume_size_in_gbs=BOOT_VOLUME_GB,
-            ),
-            create_vnic_details=oci.core.models.CreateVnicDetails(
-                subnet_id=SUBNET_ID,
-                assign_public_ip=True,
-            ),
-            metadata={"ssh_authorized_keys": SSH_PUBLIC_KEY},
+    if inst is not None:
+        print(
+            f"ALREADY EXISTS: {inst.display_name} state={inst.lifecycle_state} "
+            f"ocpus={getattr(getattr(inst, 'shape_config', None), 'ocpus', '?')} "
+            f"public_ip={getattr(getattr(inst, 'public_ip', None), 'ip_address', '?')}",
+            flush=True,
         )
-        try:
-            created = client.launch_instance(details).data
-            print(f"LAUNCHED {created.display_name} ({created.id}) at 1 OCPU / 6 GB", flush=True)
-        except ServiceError as exc:
-            if capacity_error(exc):
-                print(f"No A1 capacity yet ({exc.message}); will retry on next schedule", flush=True)
-                return
-            raise
         return
 
-    sc = shape_config(inst)
-    ocpus = getattr(sc, "ocpus", START_OCPUS) if sc else START_OCPUS
-    print(f"Found {inst.display_name}: state={inst.lifecycle_state}, ocpus={ocpus}", flush=True)
+    image_id = find_image()
+    print(f"Using image {image_id}", flush=True)
+    print(f"Attempting launch: {NAME} at {OCPUS} OCPU / {MEMORY_GB} GB", flush=True)
 
-    if ocpus >= TARGET_OCPUS and inst.lifecycle_state == "RUNNING":
-        print(f"DONE: {NAME} is running at {TARGET_OCPUS} OCPU / {TARGET_MEM_GB} GB", flush=True)
-        return
-
-    if inst.lifecycle_state == "STOPPED":
-        try:
-            client.start_instance(inst.id)
-            print("Started stopped instance", flush=True)
-        except ServiceError as exc:
-            if capacity_error(exc):
-                print(f"Capacity unavailable on start ({exc.message}); retrying next schedule", flush=True)
-                return
-            raise
-        return
-
-    if inst.lifecycle_state != "RUNNING":
-        print(f"Instance is {inst.lifecycle_state}; waiting for next tick", flush=True)
-        return
-
-    # Phase 2: resize 1/6 -> 2/12 in place
-    if ocpus < TARGET_OCPUS:
-        print("Attempting in-place resize to 2 OCPU / 12 GB", flush=True)
-        client.stop_instance(inst.id)
-        if not wait_for_state(inst.id, "STOPPED"):
-            print("Instance did not reach STOPPED; will retry next schedule", flush=True)
+    details = oci.core.models.LaunchInstanceDetails(
+        compartment_id=COMPARTMENT,
+        availability_domain=AD,
+        display_name=NAME,
+        shape="VM.Standard.A1.Flex",
+        shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
+            ocpus=OCPUS,
+            memory_in_gbs=MEMORY_GB,
+        ),
+        source_details=oci.core.models.InstanceSourceViaImageDetails(
+            image_id=image_id,
+            boot_volume_size_in_gbs=BOOT_VOLUME_GB,
+        ),
+        create_vnic_details=oci.core.models.CreateVnicDetails(
+            subnet_id=SUBNET_ID,
+            assign_public_ip=True,
+        ),
+        metadata={"ssh_authorized_keys": SSH_PUBLIC_KEY},
+    )
+    try:
+        created = client.launch_instance(details).data
+        print(
+            f"LAUNCHED: {created.display_name} ({created.id}) "
+            f"at {OCPUS} OCPU / {MEMORY_GB} GB",
+            flush=True,
+        )
+    except ServiceError as exc:
+        if capacity_error(exc):
+            print(f"No A1 capacity yet ({exc.message}); will retry on next schedule", flush=True)
             return
-        try:
-            set_shape(inst.id, TARGET_OCPUS, TARGET_MEM_GB)
-            client.start_instance(inst.id)
-            print("RESIZE STARTED: 2 OCPU / 12 GB", flush=True)
-        except ServiceError as exc:
-            print(f"Resize failed ({exc.status} {exc.message}); restoring 1 OCPU / 6 GB", flush=True)
-            set_shape(inst.id, START_OCPUS, START_MEM_GB)
-            client.start_instance(inst.id)
-            print("Restored and started 1 OCPU / 6 GB; will retry resize next schedule", flush=True)
+        raise
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:  # surface clearly in Actions log
+    except Exception as exc:
         print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         raise

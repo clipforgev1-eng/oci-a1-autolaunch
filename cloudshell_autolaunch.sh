@@ -20,6 +20,7 @@ echo "=== A1 Capacity Hunter started at $(date) ==="
 echo "Target: $NAME ($OCPUS OCPU / $MEMORY_GB GB) in $AD"
 
 while true; do
+    # Check if instance already exists
     EXISTING=$(oci compute instance list \
         --compartment-id "$COMPARTMENT" \
         --display-name "$NAME" \
@@ -41,7 +42,8 @@ while true; do
         --shape "VM.Standard.A1.Flex" \
         --shape-config "{\"ocpus\":$OCPUS,\"memoryInGBs\":$MEMORY_GB}" \
         --source-details "{\"sourceType\":\"image\",\"imageId\":\"$IMAGE_ID\",\"bootVolumeSizeInGBs\":$BOOT_VOLUME_GB}" \
-        --create-vnic-details "{\"subnetId\":\"$SUBNET_ID\",\"assignPublicIp\":true}" \
+        --subnet-id "$SUBNET_ID" \
+        --assign-public-ip true \
         --metadata "{\"ssh_authorized_keys\":\"$SSH_PUBLIC_KEY\"}" \
         --region "$REGION" \
         --wait-for-state RUNNING 2>/dev/null && {
